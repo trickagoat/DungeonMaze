@@ -1,0 +1,22 @@
+﻿Type,Level,Description,Min,Max
+Food,1,Dried bread,12,18
+Food,1,Hardtack,12,18
+Food,1,Nuts,10,15
+Food,1,Raisins,8,12
+Food,2,Stew,25,35
+Food,2,Porridge,25,32
+Food,2,Soup,18,25
+Food,3,Meal,40,55
+Food,4,Feast,65,80
+Food,6,Banquet,95,100
+Rest,1,Minimal,15,25
+Rest,2,Basic,30,45
+Rest,3,Good,50,75
+Rest,4,Choice,75,90
+Rest,5,Excellent,95,100
+Medicine,1,Healing herbs,15,20
+Medicine,2,Salve,25,35
+Medicine,3,Medicine,35,40
+Massage,3,Massage,35,45
+Potion,4,Potion,50,60
+Bath,5,Bath,70,80

@@ -26,9 +26,18 @@ const EXTRA_DOOR_CHANCE := 0.08  # chance of extra doors on multi-door rooms
 const MOVE_DELAY := 0.1       # seconds between steps while an arrow key is held
 const STEP_TIME := 0.06       # seconds per cell when walking to a clicked point
 
+# ---------------- NPC settings ----------------
+const PORTRAIT_DIR := "res://portraits/NPC"
+const RESTORATION_CSV := "res://restoration.csv"
+const ENTICEMENTS_CSV := "res://enticements.csv"
+const NPC_COUNT := 5
+const THUMB := 48             # thumbnail size in pixels
+const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "svg", "bmp", "tga"]
+
 const WALL := 0
 const FLOOR := 1
 const DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
+const AXES: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN]
 
 # Colors
 const COL_BG := Color("0d0b10")
@@ -63,9 +72,27 @@ var step_timer := 0.0
 var won := false
 var rng := RandomNumberGenerator.new()
 
+# NPC state
+var portraits: Array[Dictionary] = []     # {tex, name}
+var restorations: Array[Dictionary] = []  # {text, level, has_level, food, w}
+var enticements: Array[Dictionary] = []   # {text, level, has_level, food, w}
+var npcs: Array[Dictionary] = []          # {portrait, room, benefit, enticement}
+var door_front := {}                      # corridor cell in front of a door -> room id
+
+# Popup UI
+var popup_root: ColorRect
+var popup_name: Label
+var popup_image: TextureRect
+var popup_benefit: Label
+var popup_entice: Label
+
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(COL_BG)
+	_build_popup()
+	portraits = _load_portraits()
+	restorations = _load_weighted_csv(RESTORATION_CSV)
+	enticements = _load_weighted_csv(ENTICEMENTS_CSV)
 	generate()
 
 
@@ -93,6 +120,10 @@ func generate() -> void:
 	_connect_regions()
 	_braid_some_dead_ends()
 	_make_entrance_and_exit()
+
+	_build_door_fronts()
+	_place_npcs()
+	_close_popup()
 
 	player = entrance
 	player_draw = _cell_center(player)
@@ -331,7 +362,7 @@ func _uf_union(a: int, b: int) -> void:
 #  MOVEMENT & INPUT  (player always stands on a cell; one step = one cell)
 # =====================================================================
 func _process(delta: float) -> void:
-	if not won:
+	if not won and not popup_root.visible:
 		_handle_arrow_keys(delta)
 		_follow_path(delta)
 	player_draw = player_draw.lerp(_cell_center(player), minf(1.0, delta * 20.0))
@@ -375,11 +406,21 @@ func _try_step(d: Vector2i) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if popup_root.visible:
+		if event.is_action_pressed("ui_cancel"):
+			_close_popup()
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
 		generate()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if won:
 			return
+		# Clicking a visible portrait opens it
+		var mouse := get_local_mouse_position()
+		for npc in npcs:
+			if _npc_visible(npc) and _npc_thumb_rect(npc).has_point(mouse):
+				_open_popup(npc)
+				return
 		var p := _los_path(player, _mouse_cell())
 		if not p.is_empty():
 			path = p
@@ -476,6 +517,16 @@ func _draw() -> void:
 			draw_rect(_tile_rect(p), COL_HOVER)
 			prev = p
 
+	# NPC thumbnails (only when the player is in the room or at its doorway)
+	for npc in npcs:
+		if not _npc_visible(npc):
+			continue
+		var box := _npc_thumb_rect(npc)
+		var tex: Texture2D = npc.portrait.tex
+		draw_rect(box.grow(2), Color("c9a44c"))
+		draw_rect(box, Color("1e1924"))
+		draw_texture_rect(tex, _fit_rect(tex.get_size(), box), false)
+
 	# Player icon
 	draw_circle(player_draw, CELL * 0.4, Color.BLACK)
 	draw_circle(player_draw, CELL * 0.33, COL_PLAYER)
@@ -484,10 +535,381 @@ func _draw() -> void:
 	# HUD
 	var font := ThemeDB.fallback_font
 	var o := _origin()
-	draw_string(font, o + Vector2(0, -8), "DungeonMaze  -  Arrows or click to move  -  R: new maze",
+	draw_string(font, o + Vector2(0, -8), "DungeonMaze  -  Arrows or click to move  -  Click a portrait to meet them  -  R: new maze",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, COL_TEXT)
 	if won:
 		var center := o + _total_size() / 2.0
 		draw_rect(Rect2(center - Vector2(150, 35), Vector2(300, 60)), Color(0, 0, 0, 0.75))
 		draw_string(font, center + Vector2(-150, 8), "You escaped!",
 				HORIZONTAL_ALIGNMENT_CENTER, 300, 28, COL_TEXT)
+
+
+# =====================================================================
+#  NPCs: placement and visibility
+# =====================================================================
+func _place_npcs() -> void:
+	npcs.clear()
+	var room_ids := []
+	for n in rooms.size():
+		room_ids.append(n)
+	_shuffle(room_ids)
+	var pics := portraits.duplicate()
+	_shuffle(pics)
+
+	var count := mini(NPC_COUNT, mini(room_ids.size(), pics.size()))
+	for n in count:
+		var benefit := _pick_weighted(restorations)
+		var food: bool = benefit.get("food", false)
+		# Food benefits get food enticements, everything else gets non-food ones
+		var pool := enticements.filter(func(e): return e.food == food)
+		if pool.is_empty():
+			pool = enticements
+		npcs.append({
+			"portrait": pics[n],
+			"room": room_ids[n],
+			"benefit": benefit,
+			"enticement": _pick_weighted(pool),
+		})
+
+
+## Map each corridor cell that sits directly outside a room's door to that room.
+func _build_door_fronts() -> void:
+	door_front.clear()
+	for y in H:
+		for x in W:
+			if not is_door[_i(x, y)]:
+				continue
+			var p := Vector2i(x, y)
+			for d in AXES:
+				var a := p - d
+				var b := p + d
+				if not (_in_bounds(a) and _in_bounds(b)):
+					continue
+				var a_room := is_room[_i(a.x, a.y)] == 1
+				var b_room := is_room[_i(b.x, b.y)] == 1
+				if a_room and not b_room:
+					door_front[b] = regions[_i(a.x, a.y)]
+				elif b_room and not a_room:
+					door_front[a] = regions[_i(b.x, b.y)]
+
+
+## Visible when the player is inside the NPC's room or standing at its doorway.
+func _npc_visible(npc: Dictionary) -> bool:
+	var room_id: int = npc.room
+	var idx := _i(player.x, player.y)
+	if is_room[idx] and regions[idx] == room_id:
+		return true
+	return door_front.get(player, -1) == room_id
+
+
+func _npc_thumb_rect(npc: Dictionary) -> Rect2:
+	var r: Rect2i = rooms[npc.room]
+	var a := _tile_rect(r.position)
+	var b := _tile_rect(r.end - Vector2i.ONE)
+	var center := (a.position + b.end) / 2.0
+	return Rect2(center - Vector2(THUMB, THUMB) / 2.0, Vector2(THUMB, THUMB))
+
+
+## Largest rect with the texture's aspect ratio that fits inside `box`.
+func _fit_rect(tex_size: Vector2, box: Rect2) -> Rect2:
+	var s := minf(box.size.x / tex_size.x, box.size.y / tex_size.y)
+	var sz := tex_size * s
+	return Rect2(box.position + (box.size - sz) / 2.0, sz)
+
+
+func _shuffle(arr: Array) -> void:
+	for k in range(arr.size() - 1, 0, -1):
+		var j := rng.randi_range(0, k)
+		var t = arr[k]
+		arr[k] = arr[j]
+		arr[j] = t
+
+
+## Weighted random pick; each row's weight is 1 / level, so big benefits are rare.
+func _pick_weighted(items: Array) -> Dictionary:
+	if items.is_empty():
+		return {}
+	var total := 0.0
+	for it in items:
+		total += it.w
+	var r := rng.randf() * total
+	for it in items:
+		r -= it.w
+		if r <= 0.0:
+			return it
+	return items.back()
+
+
+# =====================================================================
+#  Popup
+# =====================================================================
+func _build_popup() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+
+	popup_root = ColorRect.new()
+	popup_root.color = Color(0, 0, 0, 0.65)
+	popup_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	popup_root.mouse_filter = Control.MOUSE_FILTER_STOP
+	popup_root.gui_input.connect(_on_dim_input)
+	layer.add_child(popup_root)
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	popup_root.add_child(center)
+
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color("1e1924")
+	sb.border_color = Color("c9a44c")
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(18)
+	panel.add_theme_stylebox_override("panel", sb)
+	center.add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	panel.add_child(box)
+
+	popup_name = Label.new()
+	popup_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	popup_name.add_theme_font_size_override("font_size", 30)
+	popup_name.add_theme_color_override("font_color", COL_TEXT)
+	box.add_child(popup_name)
+
+	popup_image = TextureRect.new()
+	popup_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	popup_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	box.add_child(popup_image)
+
+	popup_benefit = Label.new()
+	popup_benefit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	popup_benefit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	popup_benefit.add_theme_font_size_override("font_size", 22)
+	popup_benefit.add_theme_color_override("font_color", Color("6fdc8c"))
+	box.add_child(popup_benefit)
+
+	popup_entice = Label.new()
+	popup_entice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	popup_entice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	popup_entice.add_theme_font_size_override("font_size", 19)
+	popup_entice.add_theme_color_override("font_color", Color("e8c56a"))
+	box.add_child(popup_entice)
+
+	var close := Button.new()
+	close.text = "Close"
+	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	close.pressed.connect(_close_popup)
+	box.add_child(close)
+
+	popup_root.hide()
+
+
+func _open_popup(npc: Dictionary) -> void:
+	var tex: Texture2D = npc.portrait.tex
+	var vp := get_viewport_rect().size
+	var size := tex.get_size()
+	# Full size, scaled down only if it would not fit on screen with the text
+	var s := minf(1.0, minf(vp.x * 0.8 / size.x, vp.y * 0.6 / size.y))
+	var disp := (size * s).floor()
+	popup_image.texture = tex
+	popup_image.custom_minimum_size = disp
+
+	var text_w := maxf(disp.x, 360.0)
+	popup_benefit.custom_minimum_size.x = text_w
+	popup_entice.custom_minimum_size.x = text_w
+
+	popup_name.text = npc.portrait.name
+	popup_benefit.text = _benefit_text(npc.benefit)
+	var ent: Dictionary = npc.enticement
+	popup_entice.text = ("\"%s\"" % ent.text) if not ent.is_empty() else ""
+	path.clear()
+	popup_root.show()
+
+
+func _benefit_text(b: Dictionary) -> String:
+	if b.is_empty():
+		return "(no restoration.csv data found)"
+	var kind: String = "Food" if b.food else "Restorative"
+	if b.has_level:
+		return "%s: %s  (+%s Vitality)" % [kind, b.text, String.num(b.level)]
+	return "%s: %s" % [kind, b.text]
+
+
+func _close_popup() -> void:
+	if popup_root:
+		popup_root.hide()
+
+
+func _on_dim_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		_close_popup()
+
+
+# =====================================================================
+#  Loading portraits and CSV data
+# =====================================================================
+func _load_portraits() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var dir := DirAccess.open(PORTRAIT_DIR)
+	if dir == null:
+		push_warning("Portrait folder not found: " + PORTRAIT_DIR)
+		return out
+	var seen := {}
+	for f in dir.get_files():
+		# Exported games list "x.png.import"/".remap" instead of "x.png"
+		var file: String = f.trim_suffix(".import").trim_suffix(".remap")
+		if seen.has(file) or not IMAGE_EXTS.has(file.get_extension().to_lower()):
+			continue
+		seen[file] = true
+		var p := PORTRAIT_DIR + "/" + file
+		var tex: Texture2D = null
+		if ResourceLoader.exists(p):
+			tex = load(p) as Texture2D
+		if tex == null:   # not imported yet: load the raw image
+			var img := Image.load_from_file(ProjectSettings.globalize_path(p))
+			if img:
+				tex = ImageTexture.create_from_image(img)
+		if tex:
+			# "old_maggie.png" -> "Old Maggie"
+			out.append({"tex": tex, "name": file.get_basename().capitalize()})
+	if out.is_empty():
+		push_warning("No images found in " + PORTRAIT_DIR)
+	return out
+
+
+## Reads a CSV and works out which column is the text, which is the numeric
+## level, and which (if any) is the category (food / non-food).
+func _load_weighted_csv(path: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not FileAccess.file_exists(path):
+		push_warning("CSV not found: " + path)
+		return out
+	var f := FileAccess.open(path, FileAccess.READ)
+	var rows: Array[PackedStringArray] = []
+	while not f.eof_reached():
+		var r := f.get_csv_line()
+		var empty := true
+		for c in r:
+			if c.strip_edges() != "":
+				empty = false
+				break
+		if not empty:
+			rows.append(r)
+	if rows.is_empty():
+		return out
+
+	var cols := 0
+	for r in rows:
+		cols = maxi(cols, r.size())
+	var has_header := rows.size() > 1 and not _row_has_number(rows[0]) \
+			and (_row_has_number(rows[1]) or _looks_like_header(rows[0]))
+	var header: PackedStringArray = rows[0] if has_header else PackedStringArray()
+	var data: Array[PackedStringArray] = rows.slice(1) if has_header else rows
+
+	# Numeric columns
+	var numeric: Array[int] = []
+	for c in cols:
+		var any := false
+		var all_num := true
+		for r in data:
+			var v := _cell(r, c)
+			if v == "":
+				continue
+			any = true
+			if not v.is_valid_float():
+				all_num = false
+				break
+		if any and all_num:
+			numeric.append(c)
+	var level_col := -1
+	for c in numeric:
+		var h := _cell(header, c).to_lower()
+		for key in ["level", "vital", "value", "point", "strength", "amount", "power", "restore"]:
+			if h.contains(key):
+				level_col = c
+				break
+		if level_col != -1:
+			break
+	if level_col == -1 and not numeric.is_empty():
+		level_col = numeric[0]
+
+	# Category column
+	var cat_col := -1
+	for c in cols:
+		if numeric.has(c):
+			continue
+		var h := _cell(header, c).to_lower()
+		for key in ["categ", "type", "kind", "class", "group"]:
+			if h.contains(key):
+				cat_col = c
+				break
+		if cat_col != -1:
+			break
+	if cat_col == -1:
+		for c in cols:
+			if numeric.has(c):
+				continue
+			var distinct := {}
+			var mentions_food := false
+			for r in data:
+				var v := _cell(r, c).to_lower()
+				distinct[v] = true
+				if v.contains("food"):
+					mentions_food = true
+			if mentions_food and distinct.size() <= 6:
+				cat_col = c
+				break
+
+	# Text column: the remaining column with the longest average text
+	var text_col := -1
+	var best_len := -1.0
+	for c in cols:
+		if numeric.has(c) or c == cat_col:
+			continue
+		var total := 0
+		for r in data:
+			total += _cell(r, c).length()
+		var avg := float(total) / maxi(1, data.size())
+		if avg > best_len:
+			best_len = avg
+			text_col = c
+	if text_col == -1:
+		push_warning("No text column found in " + path)
+		return out
+
+	for r in data:
+		var text := _cell(r, text_col)
+		if text == "":
+			continue
+		var level: float = _cell(r, level_col).to_float() if level_col != -1 else 1.0
+		var cat: String = _cell(r, cat_col).to_lower() if cat_col != -1 else ""
+		var food := cat.contains("food") and not (cat.contains("non") or cat.contains("not"))
+		out.append({
+			"text": text,
+			"level": level,
+			"has_level": level_col != -1,
+			"food": food,
+			"w": 1.0 / level if level > 0.0 else 1.0,
+		})
+	return out
+
+
+func _cell(r: PackedStringArray, c: int) -> String:
+	return r[c].strip_edges() if c >= 0 and c < r.size() else ""
+
+func _row_has_number(r: PackedStringArray) -> bool:
+	for c in r:
+		if c.strip_edges().is_valid_float():
+			return true
+	return false
+
+func _looks_like_header(r: PackedStringArray) -> bool:
+	for c in r:
+		var h: String = c.to_lower()
+		for key in ["name", "item", "text", "level", "type", "category", "benefit", "entic", "restor", "vital", "desc"]:
+			if h.contains(key):
+				return true
+	return false
