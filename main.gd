@@ -1,5 +1,6 @@
 extends Node2D
 ## DungeonMaze - random 2D maze with rooms (Godot 4.x)
+<<<<<<< HEAD
 ## - Thin walls: walls are drawn as narrow lines between cells
 ## - Every cell is used: rooms first, then corridors fill ALL remaining space
 ## - 10 rectangular rooms; half of them have exactly ONE doorway
@@ -33,10 +34,33 @@ const ENTICEMENTS_CSV := "res://enticements.csv"
 const NPC_COUNT := 5
 const THUMB := 48             # thumbnail size in pixels
 const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "svg", "bmp", "tga"]
+=======
+## - Every tile is used: rooms first, then corridors fill ALL remaining space
+## - 10 rectangular rooms, corridors with 90-degree turns only
+## - One entrance (left edge, green) and one exit (right edge, red)
+## - Some dead ends (BRAID_CHANCE controls how many get looped closed)
+## - Move with arrow keys, or click a tile in a straight, unobstructed line
+## - R = new maze. Reaching the exit generates a new maze automatically.
+
+# ---------------- Settings ----------------
+const W := 63                 # grid width in tiles (must be odd)
+const H := 39                 # grid height in tiles (must be odd)
+const TILE := 20              # pixel size of one tile
+const ROOM_COUNT := 10
+const ROOM_MIN := 3           # room size limits (odd numbers)
+const ROOM_MAX_W := 9
+const ROOM_MAX_H := 7
+const WINDING := 0.35         # 0 = twisty corridors, 1 = long straight corridors
+const BRAID_CHANCE := 0.55    # chance a dead end gets connected into a loop (0 = many dead ends)
+const EXTRA_DOOR_CHANCE := 0.08  # chance a room gets an additional door
+const MOVE_DELAY := 0.09      # seconds between steps while an arrow key is held
+const STEP_TIME := 0.045      # seconds per tile when walking to a clicked point
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 
 const WALL := 0
 const FLOOR := 1
 const DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
+<<<<<<< HEAD
 const AXES: Array[Vector2i] = [Vector2i.RIGHT, Vector2i.DOWN]
 
 # Colors
@@ -46,6 +70,15 @@ const COL_CORRIDOR := Color("8a7f6e")
 const COL_ROOM := Color("b8a98c")
 const COL_ROOM_SINGLE := Color("a99a7c")   # rooms with a single doorway (slightly darker)
 const COL_DOOR := Color("c07a3a")
+=======
+
+# Colors
+const COL_BG := Color("0d0b10")
+const COL_WALL := Color("2a2430")
+const COL_CORRIDOR := Color("8a7f6e")
+const COL_ROOM := Color("b8a98c")
+const COL_DOOR := Color("6b4a2e")
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 const COL_ENTRANCE := Color("3fbf5f")
 const COL_EXIT := Color("d04040")
 const COL_HOVER := Color(1.0, 0.9, 0.3, 0.35)
@@ -57,6 +90,7 @@ var tiles := PackedInt32Array()     # WALL or FLOOR
 var regions := PackedInt32Array()   # region id per tile (-1 = wall)
 var is_room := PackedByteArray()
 var is_door := PackedByteArray()
+<<<<<<< HEAD
 var rooms: Array[Rect2i] = []       # room i has region id i
 var single_door_rooms := {}         # region id -> true
 var region_count := 0
@@ -64,6 +98,14 @@ var uf_parent: Array[int] = []
 
 var entrance := Vector2i()          # first cell inside the left opening
 var exit_pos := Vector2i()          # last cell before the right opening
+=======
+var rooms: Array[Rect2i] = []
+var region_count := 0
+var uf_parent: Array[int] = []
+
+var entrance := Vector2i()
+var exit_pos := Vector2i()
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 var player := Vector2i()
 var player_draw := Vector2()
 var path: Array[Vector2i] = []
@@ -72,6 +114,7 @@ var step_timer := 0.0
 var won := false
 var rng := RandomNumberGenerator.new()
 
+<<<<<<< HEAD
 # NPC state
 var portraits: Array[Dictionary] = []     # {tex, name}
 var restorations: Array[Dictionary] = []  # {text, level, has_level, food, w}
@@ -93,6 +136,11 @@ func _ready() -> void:
 	portraits = _load_portraits()
 	restorations = _load_weighted_csv(RESTORATION_CSV)
 	enticements = _load_weighted_csv(ENTICEMENTS_CSV)
+=======
+
+func _ready() -> void:
+	RenderingServer.set_default_clear_color(COL_BG)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	generate()
 
 
@@ -106,12 +154,19 @@ func generate() -> void:
 	is_room.resize(W * H); is_room.fill(0)
 	is_door.resize(W * H); is_door.fill(0)
 	rooms.clear()
+<<<<<<< HEAD
 	single_door_rooms.clear()
+=======
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	region_count = 0
 
 	_place_rooms()
 
+<<<<<<< HEAD
 	# Fill every remaining cell with maze corridors (all space used)
+=======
+	# Fill every remaining odd cell with maze corridors (all space used)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	for y in range(1, H, 2):
 		for x in range(1, W, 2):
 			if tiles[_i(x, y)] == WALL:
@@ -121,12 +176,17 @@ func generate() -> void:
 	_braid_some_dead_ends()
 	_make_entrance_and_exit()
 
+<<<<<<< HEAD
 	_build_door_fronts()
 	_place_npcs()
 	_close_popup()
 
 	player = entrance
 	player_draw = _cell_center(player)
+=======
+	player = entrance
+	player_draw = _tile_center(player)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	path.clear()
 	won = false
 	queue_redraw()
@@ -136,6 +196,10 @@ func _place_rooms() -> void:
 	var attempts := 0
 	while rooms.size() < ROOM_COUNT and attempts < 10000:
 		attempts += 1
+<<<<<<< HEAD
+=======
+		# Odd sizes at odd positions keep rooms aligned with the corridor grid
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 		var rw := rng.randi_range(ROOM_MIN / 2, ROOM_MAX_W / 2) * 2 + 1
 		var rh := rng.randi_range(ROOM_MIN / 2, ROOM_MAX_H / 2) * 2 + 1
 		var rx := rng.randi_range(0, (W - 2 - rw) / 2) * 2 + 1
@@ -144,7 +208,11 @@ func _place_rooms() -> void:
 
 		var overlaps := false
 		for other in rooms:
+<<<<<<< HEAD
 			if other.grow(2).intersects(r):   # keep a corridor between rooms
+=======
+			if other.grow(2).intersects(r):   # leave space for a corridor between rooms
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 				overlaps = true
 				break
 		if overlaps:
@@ -160,6 +228,7 @@ func _place_rooms() -> void:
 	if rooms.size() < ROOM_COUNT:
 		push_warning("Only placed %d rooms - grid may be too small." % rooms.size())
 
+<<<<<<< HEAD
 	# Pick half of the rooms to have exactly one doorway
 	var ids: Array[int] = []
 	for n in rooms.size():
@@ -172,6 +241,11 @@ func _place_rooms() -> void:
 
 
 ## Recursive-backtracker corridor generator (steps of 2 = 90-degree turns).
+=======
+
+## Recursive-backtracker corridor generator. Moves in steps of 2 so all
+## corridors are 1 tile wide and every turn is 90 degrees.
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 func _grow_maze(start: Vector2i) -> void:
 	var id := _new_region()
 	_carve(start, id)
@@ -203,10 +277,15 @@ func _grow_maze(start: Vector2i) -> void:
 		last_dir = d
 
 
+<<<<<<< HEAD
 ## Opens doors so everything is connected.
 ## Pass 1: connect everything except single-door rooms (spanning tree + a few extras).
 ## Pass 2: give each single-door room exactly one door.
 ## Pass 3: safety net in case anything is still cut off.
+=======
+## Opens doors so every room and corridor region joins into one connected
+## dungeon (spanning tree via union-find), plus a few optional extra doors.
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 func _connect_regions() -> void:
 	uf_parent.clear()
 	for n in region_count:
@@ -228,11 +307,16 @@ func _connect_regions() -> void:
 				connectors.append(Vector2i(x, y))
 				conn_regions.append(Vector2i(a, b))
 
+<<<<<<< HEAD
+=======
+	# Shuffle (keep the two arrays in sync)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	for k in range(connectors.size() - 1, 0, -1):
 		var j := rng.randi_range(0, k)
 		var tc := connectors[k]; connectors[k] = connectors[j]; connectors[j] = tc
 		var tr := conn_regions[k]; conn_regions[k] = conn_regions[j]; conn_regions[j] = tr
 
+<<<<<<< HEAD
 	# Pass 1
 	for k in connectors.size():
 		var a := conn_regions[k].x
@@ -269,6 +353,21 @@ func _connect_regions() -> void:
 
 ## Connect some corridor dead ends to a neighbouring corridor so only
 ## "some" dead ends remain. Never touches rooms, so door counts stay intact.
+=======
+	for k in connectors.size():
+		var c := connectors[k]
+		var ra := _uf_find(conn_regions[k].x)
+		var rb := _uf_find(conn_regions[k].y)
+		if ra != rb:
+			_open_door(c, conn_regions[k].x)
+			uf_parent[ra] = rb
+		elif rng.randf() < EXTRA_DOOR_CHANCE and not _door_nearby(c):
+			_open_door(c, conn_regions[k].x)
+
+
+## A perfect maze has lots of dead ends. Connect some of them to a
+## neighbouring corridor so only "some" remain. No space is wasted.
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 func _braid_some_dead_ends() -> void:
 	for y in range(1, H, 2):
 		for x in range(1, W, 2):
@@ -285,6 +384,7 @@ func _braid_some_dead_ends() -> void:
 						and tiles[_i(n.x, n.y)] == FLOOR and not is_room[_i(n.x, n.y)]:
 					options.append(wpos)
 			if not options.is_empty():
+<<<<<<< HEAD
 				_carve(options[rng.randi() % options.size()], regions[_i(x, y)])
 
 
@@ -305,6 +405,19 @@ func _random_edge_row(x: int) -> int:
 	if candidates.is_empty():
 		return 1
 	return candidates[rng.randi() % candidates.size()]
+=======
+				var wsel := options[rng.randi() % options.size()]
+				_carve(wsel, regions[_i(x, y)])
+
+
+func _make_entrance_and_exit() -> void:
+	var ey := rng.randi_range(0, (H - 3) / 2) * 2 + 1
+	var xy := rng.randi_range(0, (H - 3) / 2) * 2 + 1
+	entrance = Vector2i(0, ey)
+	exit_pos = Vector2i(W - 1, xy)
+	tiles[_i(entrance.x, entrance.y)] = FLOOR
+	tiles[_i(exit_pos.x, exit_pos.y)] = FLOOR
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 
 
 # ---------------- Generation helpers ----------------
@@ -317,9 +430,12 @@ func _in_bounds(p: Vector2i) -> bool:
 func _is_inner(p: Vector2i) -> bool:
 	return p.x > 0 and p.y > 0 and p.x < W - 1 and p.y < H - 1
 
+<<<<<<< HEAD
 func _is_cell(p: Vector2i) -> bool:
 	return p.x % 2 == 1 and p.y % 2 == 1
 
+=======
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 func _new_region() -> int:
 	region_count += 1
 	return region_count - 1
@@ -354,6 +470,7 @@ func _uf_find(a: int) -> int:
 		a = uf_parent[a]
 	return a
 
+<<<<<<< HEAD
 func _uf_union(a: int, b: int) -> void:
 	uf_parent[_uf_find(a)] = _uf_find(b)
 
@@ -366,6 +483,17 @@ func _process(delta: float) -> void:
 		_handle_arrow_keys(delta)
 		_follow_path(delta)
 	player_draw = player_draw.lerp(_cell_center(player), minf(1.0, delta * 20.0))
+=======
+
+# =====================================================================
+#  MOVEMENT & INPUT
+# =====================================================================
+func _process(delta: float) -> void:
+	if not won:
+		_handle_arrow_keys(delta)
+		_follow_path(delta)
+	player_draw = player_draw.lerp(_tile_center(player), minf(1.0, delta * 20.0))
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	queue_redraw()
 
 
@@ -377,10 +505,17 @@ func _handle_arrow_keys(delta: float) -> void:
 	elif Input.is_action_pressed("ui_down"): d = Vector2i.DOWN
 
 	if d == Vector2i.ZERO:
+<<<<<<< HEAD
 		move_timer = 0.0
 		return
 
 	path.clear()
+=======
+		move_timer = 0.0          # next key press responds instantly
+		return
+
+	path.clear()                  # keyboard overrides a click-walk
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	move_timer -= delta
 	if move_timer <= 0.0:
 		_try_step(d)
@@ -398,23 +533,32 @@ func _follow_path(delta: float) -> void:
 
 
 func _try_step(d: Vector2i) -> void:
+<<<<<<< HEAD
 	var between := player + d
 	var n := player + d * 2
 	if _in_bounds(n) and tiles[_i(between.x, between.y)] == FLOOR and tiles[_i(n.x, n.y)] == FLOOR:
+=======
+	var n := player + d
+	if _in_bounds(n) and tiles[_i(n.x, n.y)] == FLOOR:
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 		player = n
 		_check_exit()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+<<<<<<< HEAD
 	if popup_root.visible:
 		if event.is_action_pressed("ui_cancel"):
 			_close_popup()
 		return
+=======
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
 		generate()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if won:
 			return
+<<<<<<< HEAD
 		# Clicking a visible portrait opens it
 		var mouse := get_local_mouse_position()
 		for npc in npcs:
@@ -422,26 +566,43 @@ func _unhandled_input(event: InputEvent) -> void:
 				_open_popup(npc)
 				return
 		var p := _los_path(player, _mouse_cell())
+=======
+		var p := _los_path(player, _mouse_tile())
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 		if not p.is_empty():
 			path = p
 			step_timer = 0.0
 
 
+<<<<<<< HEAD
 ## Cells from `from` to `to` if they share a row or column with no wall
 ## between them (line of sight). Empty array otherwise.
 func _los_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
 	var result: Array[Vector2i] = []
 	if to == from or not _in_bounds(to) or not _is_cell(to):
+=======
+## Path from `from` to `to` if they share a row or column with only floor
+## between them (line of sight). Empty array otherwise.
+func _los_path(from: Vector2i, to: Vector2i) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	if to == from or not _in_bounds(to) or tiles[_i(to.x, to.y)] != FLOOR:
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 		return result
 	if from.x != to.x and from.y != to.y:
 		return result
 	var d := Vector2i(signi(to.x - from.x), signi(to.y - from.y))
 	var cur := from
 	while cur != to:
+<<<<<<< HEAD
 		var between := cur + d
 		if tiles[_i(between.x, between.y)] != FLOOR:
 			return [] as Array[Vector2i]
 		cur += d * 2
+=======
+		cur += d
+		if tiles[_i(cur.x, cur.y)] != FLOOR:
+			return [] as Array[Vector2i]
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 		result.append(cur)
 	return result
 
@@ -455,6 +616,7 @@ func _check_exit() -> void:
 
 
 # =====================================================================
+<<<<<<< HEAD
 #  DRAWING  (odd index = cell size, even index = thin wall size)
 # =====================================================================
 func _axis_pos(i: int) -> float:
@@ -490,6 +652,25 @@ func _mouse_cell() -> Vector2i:
 
 func _draw() -> void:
 	draw_rect(Rect2(_origin(), _total_size()), COL_WALL)
+=======
+#  DRAWING
+# =====================================================================
+func _origin() -> Vector2:
+	return ((get_viewport_rect().size - Vector2(W, H) * TILE) / 2.0).floor()
+
+func _tile_center(p: Vector2i) -> Vector2:
+	return _origin() + (Vector2(p) + Vector2(0.5, 0.5)) * TILE
+
+func _mouse_tile() -> Vector2i:
+	var lp := (get_local_mouse_position() - _origin()) / TILE
+	return Vector2i(floori(lp.x), floori(lp.y))
+
+
+func _draw() -> void:
+	var o := _origin()
+	var ts := Vector2(TILE, TILE)
+	draw_rect(Rect2(o, Vector2(W, H) * TILE), COL_WALL)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
 
 	for y in H:
 		for x in W:
@@ -497,6 +678,7 @@ func _draw() -> void:
 			if tiles[idx] != FLOOR:
 				continue
 			var col := COL_CORRIDOR
+<<<<<<< HEAD
 			if is_door[idx]:
 				col = COL_DOOR
 			elif is_room[idx]:
@@ -913,3 +1095,31 @@ func _looks_like_header(r: PackedStringArray) -> bool:
 			if h.contains(key):
 				return true
 	return false
+=======
+			if is_room[idx]: col = COL_ROOM
+			elif is_door[idx]: col = COL_DOOR
+			draw_rect(Rect2(o + Vector2(x, y) * TILE, ts), col)
+
+	draw_rect(Rect2(o + Vector2(entrance) * TILE, ts), COL_ENTRANCE)
+	draw_rect(Rect2(o + Vector2(exit_pos) * TILE, ts), COL_EXIT)
+
+	# Highlight where a click would take you
+	if not won:
+		for p in _los_path(player, _mouse_tile()):
+			draw_rect(Rect2(o + Vector2(p) * TILE, ts), COL_HOVER)
+
+	# Player icon
+	draw_circle(player_draw, TILE * 0.38, Color.BLACK)
+	draw_circle(player_draw, TILE * 0.32, COL_PLAYER)
+	draw_circle(player_draw + Vector2(-TILE * 0.1, -TILE * 0.1), TILE * 0.08, Color.WHITE)
+
+	# HUD
+	var font := ThemeDB.fallback_font
+	draw_string(font, o + Vector2(0, -8), "DungeonMaze  -  Arrows or click to move  -  R: new maze",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, COL_TEXT)
+	if won:
+		var msg := "You escaped!"
+		var center := o + Vector2(W, H) * TILE / 2.0
+		draw_rect(Rect2(center - Vector2(150, 35), Vector2(300, 60)), Color(0, 0, 0, 0.75))
+		draw_string(font, center + Vector2(-150, 8), msg, HORIZONTAL_ALIGNMENT_CENTER, 300, 28, COL_TEXT)
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368

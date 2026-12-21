@@ -1,4 +1,5 @@
 ; Engine configuration file.
+<<<<<<< HEAD
 ; It's best edited using the editor UI and not directly,
 ; since the parameters that go here are not all obvious.
 ;
@@ -23,3 +24,17 @@ config/features=PackedStringArray("4.7")
 window/size/viewport_width=1280
 window/size/viewport_height=840
 window/stretch/mode="canvas_items"
+=======
+config_version=5
+
+[application]
+config/name="DungeonMaze"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=840
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+>>>>>>> c4dbdc66b74a3eb510270295f5d7207d545f7368
