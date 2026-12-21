@@ -31,6 +31,10 @@ const PORTRAIT_DIR := "res://portraits/NPC"
 const RESTORATION_CSV := "res://restoration.csv"
 const ENTICEMENTS_CSV := "res://enticements.csv"
 const NPC_COUNT := 5
+const NPC_LEVEL := 1               # all restorers are level 1 for now
+const PRICE_VARIATION := 0.15      # each restorer charges +/-15% of the base price
+const MONSTER_DIR := "res://portraits/Monsters"
+const MONSTER_COUNT := 5
 const THUMB := 48             # thumbnail size in pixels
 const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "svg", "bmp", "tga"]
 
@@ -38,7 +42,12 @@ const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "svg", "bmp", "tga"]
 const VIT_START_MIN := 60
 const VIT_START_MAX := 70
 const VIT_MAX := 100
-const RESTORE_SPREAD := 0.25  # a level-20 item restores 15-25 (unless the CSV has min/max columns)
+const RESTORE_SPREAD := 0.25
+
+# ---------------- Gold ----------------
+const GOLD_START_MIN := 100
+const GOLD_START_MAX := 150
+const COST_PER_LEVEL := 3     # gold per point of average Vitality restored (15-25 range -> 20 * 3 = 60 gold)  # a level-20 item restores 15-25 (unless the CSV has min/max columns)
 
 const WALL := 0
 const FLOOR := 1
@@ -82,9 +91,13 @@ var rng := RandomNumberGenerator.new()
 var portraits: Array[Dictionary] = []     # {tex, name}
 var restorations: Array[Dictionary] = []  # {text, level, has_level, food, w}
 var enticements: Array[Dictionary] = []   # {text, level, has_level, food, w}
-var npcs: Array[Dictionary] = []          # {portrait, room, benefit, enticement}
+var npcs: Array[Dictionary] = []          # {portrait, room, benefit, enticement, level, price_mult}
+var monster_pics: Array[Dictionary] = []  # {tex, name}
+var monsters: Array[Dictionary] = []      # {portrait, room}
+var last_near_room := -1                  # room the player was last in/at the door of
 var door_front := {}                      # corridor cell in front of a door -> room id
 var vitality := 0
+var gold := 0
 var popup_npc: Dictionary = {}
 var toast_text := ""
 var toast_time := 0.0
@@ -97,16 +110,20 @@ var popup_benefit: Label
 var popup_entice: Label
 var popup_range: Label
 var popup_accept: Button
+var popup_sub: Label
+var popup_decline: Button
 
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(COL_BG)
 	_build_popup()
-	portraits = _load_portraits()
+	portraits = _load_portraits(PORTRAIT_DIR)
+	monster_pics = _load_portraits(MONSTER_DIR)
 	restorations = _load_weighted_csv(RESTORATION_CSV)
 	enticements = _load_weighted_csv(ENTICEMENTS_CSV)
 	rng.randomize()
 	vitality = rng.randi_range(VIT_START_MIN, VIT_START_MAX)   # kept across new mazes
+	gold = rng.randi_range(GOLD_START_MIN, GOLD_START_MAX)       # kept across new mazes
 	generate()
 
 
@@ -143,6 +160,7 @@ func generate() -> void:
 	player_draw = _cell_center(player)
 	path.clear()
 	won = false
+	last_near_room = -1
 	queue_redraw()
 
 
@@ -381,6 +399,8 @@ func _process(delta: float) -> void:
 		_follow_path(delta)
 	player_draw = player_draw.lerp(_cell_center(player), minf(1.0, delta * 20.0))
 	toast_time = maxf(0.0, toast_time - delta)
+	if not won and not popup_root.visible:
+		_check_monster_encounter()
 	queue_redraw()
 
 
@@ -435,6 +455,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		for npc in npcs:
 			if _npc_visible(npc) and _npc_thumb_rect(npc).has_point(mouse):
 				_open_popup(npc)
+				return
+		for m in monsters:
+			if _npc_visible(m) and _npc_thumb_rect(m).has_point(mouse):
+				_open_monster_popup(m)
 				return
 		var p := _los_path(player, _mouse_cell())
 		if not p.is_empty():
@@ -541,6 +565,14 @@ func _draw() -> void:
 		draw_rect(box.grow(2), Color("c9a44c"))
 		draw_rect(box, Color("1e1924"))
 		draw_texture_rect(tex, _fit_rect(tex.get_size(), box), false)
+	for m in monsters:
+		if not _npc_visible(m):
+			continue
+		var mbox := _npc_thumb_rect(m)
+		var mtex: Texture2D = m.portrait.tex
+		draw_rect(mbox.grow(2), Color("d04040"))
+		draw_rect(mbox, Color("1e1924"))
+		draw_texture_rect(mtex, _fit_rect(mtex.get_size(), mbox), false)
 
 	# Player icon
 	draw_circle(player_draw, CELL * 0.4, Color.BLACK)
@@ -560,6 +592,8 @@ func _draw() -> void:
 	draw_rect(bar, COL_TEXT, false, 1.0)
 	draw_string(font, bar.position + Vector2(-140, 14), "Vitality %d / %d" % [vitality, VIT_MAX],
 			HORIZONTAL_ALIGNMENT_RIGHT, 130, 16, COL_TEXT)
+	draw_string(font, bar.position + Vector2(-280, 14), "Gold %d" % gold,
+			HORIZONTAL_ALIGNMENT_RIGHT, 120, 16, Color("e8c56a"))
 	if toast_time > 0.0:
 		draw_string(font, bar.position + Vector2(0, 40), toast_text,
 				HORIZONTAL_ALIGNMENT_CENTER, 200, 18, Color(0.45, 0.9, 0.55, minf(1.0, toast_time)))
@@ -596,7 +630,17 @@ func _place_npcs() -> void:
 			"room": room_ids[n],
 			"benefit": benefit,
 			"enticement": _pick_weighted(pool),
+			"level": NPC_LEVEL,
+			"price_mult": rng.randf_range(1.0 - PRICE_VARIATION, 1.0 + PRICE_VARIATION),
 		})
+
+	# Monsters go in rooms that have no restorer
+	monsters.clear()
+	var mpics := monster_pics.duplicate()
+	_shuffle(mpics)
+	var free_rooms := room_ids.slice(count)
+	for n in mini(MONSTER_COUNT, mini(free_rooms.size(), mpics.size())):
+		monsters.append({"portrait": mpics[n], "room": free_rooms[n]})
 
 
 ## Map each corridor cell that sits directly outside a room's door to that room.
@@ -620,13 +664,32 @@ func _build_door_fronts() -> void:
 					door_front[a] = regions[_i(b.x, b.y)]
 
 
-## Visible when the player is inside the NPC's room or standing at its doorway.
+## Room the player is inside or standing at the doorway of (-1 = none).
+func _near_room() -> int:
+	var idx := _i(player.x, player.y)
+	if is_room[idx]:
+		return regions[idx]
+	return door_front.get(player, -1)
+
+
+## Visible when the player is inside the NPC's/monster's room or at its doorway.
 func _npc_visible(npc: Dictionary) -> bool:
 	var room_id: int = npc.room
-	var idx := _i(player.x, player.y)
-	if is_room[idx] and regions[idx] == room_id:
-		return true
-	return door_front.get(player, -1) == room_id
+	return _near_room() == room_id
+
+
+## Each time the player arrives at (or enters) a monster's room, show it.
+func _check_monster_encounter() -> void:
+	var near := _near_room()
+	if near == last_near_room:
+		return
+	last_near_room = near
+	if near == -1:
+		return
+	for m in monsters:
+		if m.room == near:
+			_open_monster_popup(m)
+			return
 
 
 func _npc_thumb_rect(npc: Dictionary) -> Rect2:
@@ -706,6 +769,12 @@ func _build_popup() -> void:
 	popup_name.add_theme_color_override("font_color", COL_TEXT)
 	box.add_child(popup_name)
 
+	popup_sub = Label.new()
+	popup_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	popup_sub.add_theme_font_size_override("font_size", 17)
+	popup_sub.add_theme_color_override("font_color", Color("a99a7c"))
+	box.add_child(popup_sub)
+
 	popup_image = TextureRect.new()
 	popup_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	popup_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -742,16 +811,44 @@ func _build_popup() -> void:
 	popup_accept.pressed.connect(_accept_offer)
 	buttons.add_child(popup_accept)
 
-	var decline := Button.new()
-	decline.text = "  Decline  "
-	decline.pressed.connect(_close_popup)
-	buttons.add_child(decline)
+	popup_decline = Button.new()
+	popup_decline.text = "  Decline  "
+	popup_decline.pressed.connect(_close_popup)
+	buttons.add_child(popup_decline)
 
 	popup_root.hide()
 
 
 func _open_popup(npc: Dictionary) -> void:
-	var tex: Texture2D = npc.portrait.tex
+	_set_popup_image(npc.portrait.tex)
+	popup_sub.text = "Restorer  -  Level %d" % npc.level
+	for c in [popup_benefit, popup_entice, popup_range, popup_accept]:
+		c.show()
+	popup_decline.text = "  Decline  "
+
+	popup_name.text = npc.portrait.name
+	popup_benefit.text = _benefit_text(npc.benefit)
+	var ent: Dictionary = npc.enticement
+	popup_entice.text = ("\"%s\"" % ent.text) if not ent.is_empty() else ""
+	_fill_offer(npc)
+	path.clear()
+	popup_root.show()
+
+
+## Monster encounter: just the big picture and name.
+func _open_monster_popup(m: Dictionary) -> void:
+	_set_popup_image(m.portrait.tex)
+	popup_name.text = m.portrait.name
+	popup_sub.text = "Monster"
+	for c in [popup_benefit, popup_entice, popup_range, popup_accept]:
+		c.hide()
+	popup_decline.text = "  Continue  "
+	popup_npc = {}
+	path.clear()
+	popup_root.show()
+
+
+func _set_popup_image(tex: Texture2D) -> void:
 	var vp := get_viewport_rect().size
 	var size := tex.get_size()
 	# Full size, scaled down only if it would not fit on screen with the text
@@ -765,11 +862,8 @@ func _open_popup(npc: Dictionary) -> void:
 	popup_entice.custom_minimum_size.x = text_w
 	popup_range.custom_minimum_size.x = text_w
 
-	popup_name.text = npc.portrait.name
-	popup_benefit.text = _benefit_text(npc.benefit)
-	var ent: Dictionary = npc.enticement
-	popup_entice.text = ("\"%s\"" % ent.text) if not ent.is_empty() else ""
 
+func _fill_offer(npc: Dictionary) -> void:
 	popup_npc = npc
 	var r := _restore_range(npc.benefit)
 	var room := VIT_MAX - vitality
@@ -779,16 +873,19 @@ func _open_popup(npc: Dictionary) -> void:
 	elif room <= 0:
 		lines += "Would restore %d - %d, but your Vitality is already full." % [r.x, r.y]
 	elif r.y > room:
-		lines += "Would restore %d - %d Vitality\n(only +%d - %d fits under the max of %d)" % [
+		lines += "Would restore %d - %d Vitality\n(only +%d - %d fits under the max of %d; full price still applies)" % [
 				r.x, r.y, mini(r.x, room), room, VIT_MAX]
 	else:
 		lines += "Would restore %d - %d Vitality  ->  %d - %d / %d" % [
 				r.x, r.y, vitality + r.x, vitality + r.y, VIT_MAX]
+	var price := _price(npc)
+	if not npc.benefit.is_empty():
+		lines += "\nCost: %d gold   (you have %d)" % [price, gold]
+		if gold < price:
+			lines += "\nYou can't afford this."
 	popup_range.text = lines
-	popup_accept.disabled = npc.benefit.is_empty() or room <= 0
-
-	path.clear()
-	popup_root.show()
+	popup_accept.text = "  Buy for %d gold  " % price
+	popup_accept.disabled = npc.benefit.is_empty() or room <= 0 or gold < price
 
 
 ## Min/max Vitality this benefit restores (before capping at VIT_MAX).
@@ -808,12 +905,25 @@ func _accept_offer() -> void:
 	if popup_npc.is_empty():
 		return
 	var r := _restore_range(popup_npc.benefit)
+	var price := _price(popup_npc)
+	if gold < price:
+		return
+	gold -= price
 	var before := vitality
 	vitality = mini(VIT_MAX, vitality + rng.randi_range(r.x, r.y))
-	toast_text = "+%d Vitality" % (vitality - before)
+	toast_text = "+%d Vitality  -%d gold" % [vitality - before, price]
 	toast_time = 2.5
-	npcs.erase(popup_npc)    # each NPC's offer can only be taken once
-	_close_popup()
+	_close_popup()            # the restorer stays in its room; you can buy again
+
+
+## Price = average Vitality restored x COST_PER_LEVEL x this restorer's markup.
+func _price(npc: Dictionary) -> int:
+	var b: Dictionary = npc.get("benefit", {})
+	if b.is_empty():
+		return 0
+	var r := _restore_range(b)
+	var mult: float = npc.get("price_mult", 1.0)
+	return maxi(1, roundi((r.x + r.y) / 2.0 * COST_PER_LEVEL * mult))
 
 
 func _benefit_text(b: Dictionary) -> String:
@@ -837,11 +947,11 @@ func _on_dim_input(event: InputEvent) -> void:
 # =====================================================================
 #  Loading portraits and CSV data
 # =====================================================================
-func _load_portraits() -> Array[Dictionary]:
+func _load_portraits(folder: String) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
-	var dir := DirAccess.open(PORTRAIT_DIR)
+	var dir := DirAccess.open(folder)
 	if dir == null:
-		push_warning("Portrait folder not found: " + PORTRAIT_DIR)
+		push_warning("Portrait folder not found: " + folder)
 		return out
 	var seen := {}
 	for f in dir.get_files():
@@ -850,7 +960,7 @@ func _load_portraits() -> Array[Dictionary]:
 		if seen.has(file) or not IMAGE_EXTS.has(file.get_extension().to_lower()):
 			continue
 		seen[file] = true
-		var p := PORTRAIT_DIR + "/" + file
+		var p := folder + "/" + file
 		var tex: Texture2D = null
 		if ResourceLoader.exists(p):
 			tex = load(p) as Texture2D
@@ -862,7 +972,7 @@ func _load_portraits() -> Array[Dictionary]:
 			# "old_maggie.png" -> "Old Maggie"
 			out.append({"tex": tex, "name": file.get_basename().capitalize()})
 	if out.is_empty():
-		push_warning("No images found in " + PORTRAIT_DIR)
+		push_warning("No images found in " + folder)
 	return out
 
 
