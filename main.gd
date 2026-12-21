@@ -34,6 +34,12 @@ const NPC_COUNT := 5
 const THUMB := 48             # thumbnail size in pixels
 const IMAGE_EXTS := ["png", "jpg", "jpeg", "webp", "svg", "bmp", "tga"]
 
+# ---------------- Vitality ----------------
+const VIT_START_MIN := 60
+const VIT_START_MAX := 70
+const VIT_MAX := 100
+const RESTORE_SPREAD := 0.25  # a level-20 item restores 15-25 (unless the CSV has min/max columns)
+
 const WALL := 0
 const FLOOR := 1
 const DIRS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
@@ -78,6 +84,10 @@ var restorations: Array[Dictionary] = []  # {text, level, has_level, food, w}
 var enticements: Array[Dictionary] = []   # {text, level, has_level, food, w}
 var npcs: Array[Dictionary] = []          # {portrait, room, benefit, enticement}
 var door_front := {}                      # corridor cell in front of a door -> room id
+var vitality := 0
+var popup_npc: Dictionary = {}
+var toast_text := ""
+var toast_time := 0.0
 
 # Popup UI
 var popup_root: ColorRect
@@ -85,6 +95,8 @@ var popup_name: Label
 var popup_image: TextureRect
 var popup_benefit: Label
 var popup_entice: Label
+var popup_range: Label
+var popup_accept: Button
 
 
 func _ready() -> void:
@@ -93,6 +105,8 @@ func _ready() -> void:
 	portraits = _load_portraits()
 	restorations = _load_weighted_csv(RESTORATION_CSV)
 	enticements = _load_weighted_csv(ENTICEMENTS_CSV)
+	rng.randomize()
+	vitality = rng.randi_range(VIT_START_MIN, VIT_START_MAX)   # kept across new mazes
 	generate()
 
 
@@ -366,6 +380,7 @@ func _process(delta: float) -> void:
 		_handle_arrow_keys(delta)
 		_follow_path(delta)
 	player_draw = player_draw.lerp(_cell_center(player), minf(1.0, delta * 20.0))
+	toast_time = maxf(0.0, toast_time - delta)
 	queue_redraw()
 
 
@@ -537,6 +552,18 @@ func _draw() -> void:
 	var o := _origin()
 	draw_string(font, o + Vector2(0, -8), "DungeonMaze  -  Arrows or click to move  -  Click a portrait to meet them  -  R: new maze",
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, COL_TEXT)
+	# Vitality bar (top right)
+	var bar := Rect2(o + Vector2(_total_size().x - 200, -26), Vector2(200, 18))
+	var frac := float(vitality) / VIT_MAX
+	draw_rect(bar, Color("2a2430"))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * frac, bar.size.y)), Color("4fbf6a").lerp(Color("d04040"), 1.0 - frac))
+	draw_rect(bar, COL_TEXT, false, 1.0)
+	draw_string(font, bar.position + Vector2(-140, 14), "Vitality %d / %d" % [vitality, VIT_MAX],
+			HORIZONTAL_ALIGNMENT_RIGHT, 130, 16, COL_TEXT)
+	if toast_time > 0.0:
+		draw_string(font, bar.position + Vector2(0, 40), toast_text,
+				HORIZONTAL_ALIGNMENT_CENTER, 200, 18, Color(0.45, 0.9, 0.55, minf(1.0, toast_time)))
+
 	if won:
 		var center := o + _total_size() / 2.0
 		draw_rect(Rect2(center - Vector2(150, 35), Vector2(300, 60)), Color(0, 0, 0, 0.75))
@@ -698,11 +725,27 @@ func _build_popup() -> void:
 	popup_entice.add_theme_color_override("font_color", Color("e8c56a"))
 	box.add_child(popup_entice)
 
-	var close := Button.new()
-	close.text = "Close"
-	close.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	close.pressed.connect(_close_popup)
-	box.add_child(close)
+	popup_range = Label.new()
+	popup_range.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	popup_range.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	popup_range.add_theme_font_size_override("font_size", 18)
+	popup_range.add_theme_color_override("font_color", COL_TEXT)
+	box.add_child(popup_range)
+
+	var buttons := HBoxContainer.new()
+	buttons.alignment = BoxContainer.ALIGNMENT_CENTER
+	buttons.add_theme_constant_override("separation", 16)
+	box.add_child(buttons)
+
+	popup_accept = Button.new()
+	popup_accept.text = "  Accept  "
+	popup_accept.pressed.connect(_accept_offer)
+	buttons.add_child(popup_accept)
+
+	var decline := Button.new()
+	decline.text = "  Decline  "
+	decline.pressed.connect(_close_popup)
+	buttons.add_child(decline)
 
 	popup_root.hide()
 
@@ -720,25 +763,68 @@ func _open_popup(npc: Dictionary) -> void:
 	var text_w := maxf(disp.x, 360.0)
 	popup_benefit.custom_minimum_size.x = text_w
 	popup_entice.custom_minimum_size.x = text_w
+	popup_range.custom_minimum_size.x = text_w
 
 	popup_name.text = npc.portrait.name
 	popup_benefit.text = _benefit_text(npc.benefit)
 	var ent: Dictionary = npc.enticement
 	popup_entice.text = ("\"%s\"" % ent.text) if not ent.is_empty() else ""
+
+	popup_npc = npc
+	var r := _restore_range(npc.benefit)
+	var room := VIT_MAX - vitality
+	var lines := "Vitality now: %d / %d\n" % [vitality, VIT_MAX]
+	if npc.benefit.is_empty():
+		lines += "Nothing to restore."
+	elif room <= 0:
+		lines += "Would restore %d - %d, but your Vitality is already full." % [r.x, r.y]
+	elif r.y > room:
+		lines += "Would restore %d - %d Vitality\n(only +%d - %d fits under the max of %d)" % [
+				r.x, r.y, mini(r.x, room), room, VIT_MAX]
+	else:
+		lines += "Would restore %d - %d Vitality  ->  %d - %d / %d" % [
+				r.x, r.y, vitality + r.x, vitality + r.y, VIT_MAX]
+	popup_range.text = lines
+	popup_accept.disabled = npc.benefit.is_empty() or room <= 0
+
 	path.clear()
 	popup_root.show()
+
+
+## Min/max Vitality this benefit restores (before capping at VIT_MAX).
+func _restore_range(b: Dictionary) -> Vector2i:
+	if b.is_empty():
+		return Vector2i.ZERO
+	if b.get("has_range", false):
+		var a := roundi(b.min)
+		return Vector2i(a, maxi(a, roundi(b.max)))
+	var level: float = b.level
+	var lo := maxi(1, roundi(level * (1.0 - RESTORE_SPREAD)))
+	var hi := maxi(lo, roundi(level * (1.0 + RESTORE_SPREAD)))
+	return Vector2i(lo, hi)
+
+
+func _accept_offer() -> void:
+	if popup_npc.is_empty():
+		return
+	var r := _restore_range(popup_npc.benefit)
+	var before := vitality
+	vitality = mini(VIT_MAX, vitality + rng.randi_range(r.x, r.y))
+	toast_text = "+%d Vitality" % (vitality - before)
+	toast_time = 2.5
+	npcs.erase(popup_npc)    # each NPC's offer can only be taken once
+	_close_popup()
 
 
 func _benefit_text(b: Dictionary) -> String:
 	if b.is_empty():
 		return "(no restoration.csv data found)"
 	var kind: String = "Food" if b.food else "Restorative"
-	if b.has_level:
-		return "%s: %s  (+%s Vitality)" % [kind, b.text, String.num(b.level)]
 	return "%s: %s" % [kind, b.text]
 
 
 func _close_popup() -> void:
+	popup_npc = {}
 	if popup_root:
 		popup_root.hide()
 
@@ -824,8 +910,23 @@ func _load_weighted_csv(path: String) -> Array[Dictionary]:
 				break
 		if any and all_num:
 			numeric.append(c)
+	# Optional explicit range columns ("min"/"max" in the header)
+	var min_col := -1
+	var max_col := -1
+	for c in numeric:
+		var h := _cell(header, c).to_lower()
+		if min_col == -1 and h.contains("min"):
+			min_col = c
+		elif max_col == -1 and h.contains("max"):
+			max_col = c
+	if min_col == -1 or max_col == -1:
+		min_col = -1
+		max_col = -1
+
 	var level_col := -1
 	for c in numeric:
+		if c == min_col or c == max_col:
+			continue
 		var h := _cell(header, c).to_lower()
 		for key in ["level", "vital", "value", "point", "strength", "amount", "power", "restore"]:
 			if h.contains(key):
@@ -833,8 +934,11 @@ func _load_weighted_csv(path: String) -> Array[Dictionary]:
 				break
 		if level_col != -1:
 			break
-	if level_col == -1 and not numeric.is_empty():
-		level_col = numeric[0]
+	if level_col == -1:
+		for c in numeric:
+			if c != min_col and c != max_col:
+				level_col = c
+				break
 
 	# Category column
 	var cat_col := -1
@@ -885,12 +989,19 @@ func _load_weighted_csv(path: String) -> Array[Dictionary]:
 		if text == "":
 			continue
 		var level: float = _cell(r, level_col).to_float() if level_col != -1 else 1.0
+		var lo: float = _cell(r, min_col).to_float() if min_col != -1 else 0.0
+		var hi: float = _cell(r, max_col).to_float() if max_col != -1 else 0.0
+		if level_col == -1 and min_col != -1:
+			level = (lo + hi) / 2.0   # weight by the average when only min/max exist
 		var cat: String = _cell(r, cat_col).to_lower() if cat_col != -1 else ""
 		var food := cat.contains("food") and not (cat.contains("non") or cat.contains("not"))
 		out.append({
 			"text": text,
 			"level": level,
-			"has_level": level_col != -1,
+			"has_level": level_col != -1 or min_col != -1,
+			"has_range": min_col != -1,
+			"min": lo,
+			"max": hi,
 			"food": food,
 			"w": 1.0 / level if level > 0.0 else 1.0,
 		})
