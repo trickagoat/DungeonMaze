@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://teken0muqaxx"
+
+[deps]
+
+files=["res://restoration.Level.translation", "res://restoration.Description.translation", "res://restoration.Min.translation", "res://restoration.Max.translation"]
+
+source_file="res://restoration.csv"
+dest_files=["res://restoration.Level.translation", "res://restoration.Description.translation", "res://restoration.Min.translation", "res://restoration.Max.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true

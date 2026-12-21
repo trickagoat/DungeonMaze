@@ -1,0 +1,19 @@
+[remap]
+
+importer="csv_translation"
+type="Translation"
+uid="uid://bbvyel2t44ohg"
+
+[deps]
+
+files=["res://enticements.Level.translation", "res://enticements.Description.translation"]
+
+source_file="res://enticements.csv"
+dest_files=["res://enticements.Level.translation", "res://enticements.Description.translation"]
+
+[params]
+
+compress=1
+delimiter=0
+unescape_keys=false
+unescape_translations=true
